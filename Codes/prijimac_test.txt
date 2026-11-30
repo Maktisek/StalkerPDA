@@ -24,9 +24,12 @@ Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1);
 #define RST_PIN 4  // Reset pin pro RC522
 MFRC522 rfc522(SS_PIN, RST_PIN);
 
-//Tvorba tlačítek
+//Tvorba tlačítek a dalších zařízení
 #define BUTTON_PIN 16
 bool pressed = false;
+
+#define BZZ_PIN 17
+long lastClickTime = 0;
 
 //Tvorba structu pro přijímaní dat
 typedef struct struct_message {
@@ -206,6 +209,9 @@ void setup() {
   Serial.begin(115200);
   pinMode(BUTTON_PIN, INPUT_PULLUP);
 
+  pinMode(BZZ_PIN, OUTPUT);
+  noTone(BZZ_PIN);
+
   if (!display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) {
     Serial.println("OLED displej selhal!");
     for (;;);
@@ -223,6 +229,56 @@ void setup() {
   WiFi.mode(WIFI_STA);
   if (esp_now_init() == ESP_OK) {
     esp_now_register_recv_cb(OnDataRecv);
+  }
+}
+
+
+void handleBuzzer() {
+  // 1. Pokud je hráč mrtvý, pípá nepřetržitě (nebo dle tvého nastavení)
+  if (radiation >= 100.0) {
+    tone(BZZ_PIN, 1000);
+    return;
+  }
+
+  // 2. Získáme text úrovně nebezpečí z tvé funkce
+  int percent = calculateRadiationPercent();
+  const char* dangerLevel = getDangerLevelText(percent);
+
+  // 3. Nastavíme interval (v ms) podle konkrétního textu úrovně nebezpečí
+  unsigned long clickInterval = 0;
+
+  if (strcmp(dangerLevel, "ZADNE") == 0) {
+    noTone(BZZ_PIN);
+    return; // V bezpečné zóně rovnou končíme
+  } 
+  else if (strcmp(dangerLevel, "ZANEDBATELNE") == 0) {
+    return;
+  } 
+  else if (strcmp(dangerLevel, "NIZKE") == 0) {
+    clickInterval = 60000; // Cvakne 1x za 1 minutu
+  } 
+  else if (strcmp(dangerLevel, "STREDNI") == 0) {
+    clickInterval = 2000;  // Cvakne zhruba 1x za 2 sekund
+  } 
+  else if (strcmp(dangerLevel, "VYSSI") == 0) {
+    clickInterval = 300;  // Rychlé varovné cvakání (cca 1x za s)
+  } 
+  else if (strcmp(dangerLevel, "VYSOKE") == 0) {
+    tone(BZZ_PIN, 600);
+    return;  // Zběsilé praskání
+  } 
+  else if (strcmp(dangerLevel, "EXTREMNI") == 0) {
+    tone(BZZ_PIN, 200);
+    return;
+  }
+
+  // 4. Neblokující časovač pro samotné cvaknutí
+  if (millis() - lastClickTime >= clickInterval) {
+    lastClickTime = millis();
+
+    tone(BZZ_PIN, 400);
+    delay(10);
+    noTone(BZZ_PIN);
   }
 }
 
@@ -251,6 +307,9 @@ void loop() {
 
   // Vykreslení nového UI na OLED displej
   updateDisplay();
+
+  //Spustí zvuk
+  handleBuzzer();
 
   if (reset < 12) {
     reset++;
